@@ -21,7 +21,9 @@ app.get("/api/messages", (req, res) => {
 });
 
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
+// ws accepts 100 MiB frames by default; a chat message is capped at MAX_MESSAGE
+// chars, so anything near this size is abuse. Oversized frames close the socket.
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
 
 function broadcast(data) {
   const payload = JSON.stringify(data);
