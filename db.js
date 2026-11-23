@@ -1,12 +1,16 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 // Where the SQLite file lives. In Docker this is a mounted volume so messages
 // survive container rebuilds/updates.
 const DB_PATH = process.env.DB_PATH || "./data/chat.db";
 
-mkdirSync(dirname(DB_PATH), { recursive: true });
+// Uploaded images live next to the DB, on the same volume, so one backup of
+// the data folder covers both.
+export const UPLOAD_DIR = join(dirname(DB_PATH), "uploads");
+
+mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
@@ -20,20 +24,34 @@ db.exec(`
   );
 `);
 
+// Image columns were added after the first release; add them to older DBs.
+// `image` is a filename in UPLOAD_DIR; width/height let the client reserve
+// space before the image loads so the scroll position doesn't jump.
+const cols = new Set(db.pragma("table_info(messages)").map((c) => c.name));
+for (const [name, type] of [
+  ["image", "TEXT"],
+  ["width", "INTEGER"],
+  ["height", "INTEGER"],
+]) {
+  if (!cols.has(name)) db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`);
+}
+
+const COLUMNS = "id, username, text, ts, image, width, height";
+
 const insertStmt = db.prepare(
-  "INSERT INTO messages (username, text, ts) VALUES (?, ?, ?)"
+  "INSERT INTO messages (username, text, ts, image, width, height) VALUES (?, ?, ?, ?, ?, ?)"
 );
 
 // Most recent `limit` messages, optionally those with id < `before` (for
 // lazy-loading older history as the user scrolls up). Returned oldest-first.
 const recentStmt = db.prepare(`
-  SELECT id, username, text, ts FROM messages
+  SELECT ${COLUMNS} FROM messages
   ORDER BY id DESC
   LIMIT ?
 `);
 
 const beforeStmt = db.prepare(`
-  SELECT id, username, text, ts FROM messages
+  SELECT ${COLUMNS} FROM messages
   WHERE id < ?
   ORDER BY id DESC
   LIMIT ?
@@ -42,15 +60,22 @@ const beforeStmt = db.prepare(`
 // Messages newer than `after`, oldest-first — used to catch up on whatever
 // arrived while a client was disconnected (idle tab, dropped socket).
 const afterStmt = db.prepare(`
-  SELECT id, username, text, ts FROM messages
+  SELECT ${COLUMNS} FROM messages
   WHERE id > ?
   ORDER BY id ASC
   LIMIT ?
 `);
 
-export function saveMessage({ username, text, ts }) {
-  const info = insertStmt.run(username, text, ts);
-  return { id: info.lastInsertRowid, username, text, ts };
+export function saveMessage({
+  username,
+  text,
+  ts,
+  image = null,
+  width = null,
+  height = null,
+}) {
+  const info = insertStmt.run(username, text, ts, image, width, height);
+  return { id: info.lastInsertRowid, username, text, ts, image, width, height };
 }
 
 export function getMessages({ before, after, limit = 50 } = {}) {

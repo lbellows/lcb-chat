@@ -14,6 +14,15 @@ const els = {
   messageForm: document.getElementById("message-form"),
   messageInput: document.getElementById("message-input"),
   typing: document.getElementById("typing"),
+  attach: document.getElementById("attach"),
+  fileInput: document.getElementById("file-input"),
+  pending: document.getElementById("pending"),
+  pendingImg: document.getElementById("pending-img"),
+  pendingClear: document.getElementById("pending-clear"),
+  lightbox: document.getElementById("lightbox"),
+  lightboxImg: document.getElementById("lightbox-img"),
+  lightboxDownload: document.getElementById("lightbox-download"),
+  lightboxClose: document.getElementById("lightbox-close"),
 };
 
 let username = localStorage.getItem("username") || "";
@@ -46,6 +55,7 @@ function reset() {
   hasMore = true;
   for (const id of typers.values()) clearTimeout(id);
   typers.clear();
+  clearPendingImage();
   renderTypers();
 }
 
@@ -88,11 +98,14 @@ function renderMessage(msg, { prepend = false } = {}) {
   name.textContent = msg.username;
   meta.append(name, document.createTextNode(` · ${time}`));
 
-  const text = document.createElement("div");
-  text.className = "text";
-  text.textContent = msg.text;
-
-  div.append(meta, text);
+  div.append(meta);
+  if (msg.image) div.append(renderImage(msg));
+  if (msg.text) {
+    const text = document.createElement("div");
+    text.className = "text";
+    text.textContent = msg.text;
+    div.append(text);
+  }
 
   if (prepend) {
     els.messages.insertBefore(div, els.loadMore.nextSibling);
@@ -101,6 +114,56 @@ function renderMessage(msg, { prepend = false } = {}) {
   }
   return div;
 }
+
+// Thumbnail in the bubble; click opens the full-size viewer. Known dimensions
+// size the box up front (fit within THUMB px) so loading doesn't shift scroll.
+const THUMB = 280;
+function renderImage(msg) {
+  const src = `/uploads/${msg.image}`;
+  const link = document.createElement("a");
+  link.className = "image";
+  link.href = src;
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    openLightbox(src, msg);
+  });
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = msg.text || `Picture from ${msg.username}`;
+  img.loading = "lazy";
+  if (msg.width && msg.height) {
+    const scale = Math.min(1, THUMB / msg.width, THUMB / msg.height);
+    img.style.width = `${Math.round(msg.width * scale)}px`;
+    img.style.aspectRatio = `${msg.width} / ${msg.height}`;
+  }
+  link.append(img);
+  return link;
+}
+
+// ---- Image viewer ----
+function openLightbox(src, msg) {
+  els.lightboxImg.src = src;
+  els.lightboxImg.alt = msg.text || "";
+  els.lightboxDownload.href = src;
+  const ext = msg.image.split(".").pop();
+  const day = new Date(msg.ts).toISOString().slice(0, 10);
+  els.lightboxDownload.download = `family-chat-${day}-${msg.id}.${ext}`;
+  els.lightbox.classList.remove("hidden");
+  els.lightboxClose.focus();
+}
+
+function closeLightbox() {
+  els.lightbox.classList.add("hidden");
+  els.lightboxImg.removeAttribute("src");
+}
+
+els.lightboxClose.addEventListener("click", closeLightbox);
+els.lightbox.addEventListener("click", (e) => {
+  if (e.target === els.lightbox) closeLightbox(); // backdrop, not the image
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !els.lightbox.classList.contains("hidden")) closeLightbox();
+});
 
 async function loadHistory(before) {
   const url = new URL("/api/messages", location.origin);
@@ -338,15 +401,159 @@ els.messageInput.addEventListener("input", () => {
   }
 });
 
-els.messageForm.addEventListener("submit", (e) => {
+els.messageForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = els.messageInput.value.trim();
+  if (pendingFile) {
+    if (await sendImage(text)) clearInput();
+    return;
+  }
   if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "message", text }));
+  clearInput();
+});
+
+function clearInput() {
   els.messageInput.value = "";
   autoResizeInput();
   sendTyping(false);
   lastTypingSent = 0;
+}
+
+// ---- Images ----
+// One image at a time waits in the strip above the input; the text box becomes
+// its caption. It's uploaded over HTTP on Send; the server stores it and
+// broadcasts the message like any other, so it arrives via the socket.
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // server cap; keep in step with server.js
+let pendingFile = null;
+let sending = false;
+
+// Pictures are shrunk in the browser before upload: longest side at most
+// MAX_SIDE, re-encoded as JPEG, quality then size stepped down until it's
+// under TARGET_BYTES. Re-encoding also drops EXIF (e.g. phone GPS location).
+// GIFs go up as-is so animations survive.
+const MAX_SIDE = 2048;
+const TARGET_BYTES = 2 * 1024 * 1024;
+
+async function downscale(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  try {
+    let scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    let quality = 0.85;
+    while (true) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; // JPEG has no alpha; transparent areas go white
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", quality));
+      if (!blob) throw new Error("encode failed");
+      if (blob.size <= TARGET_BYTES || (quality <= 0.6 && scale < 0.1)) {
+        return { blob, width: canvas.width, height: canvas.height };
+      }
+      if (quality > 0.6) quality -= 0.1;
+      else scale *= 0.8;
+    }
+  } finally {
+    bitmap.close();
+  }
+}
+
+// What actually gets uploaded, plus its pixel size (a layout hint for
+// everyone else's thumbnails; 0 if unknown).
+async function prepareImage(file) {
+  if (file.type === "image/gif") {
+    let width = 0;
+    let height = 0;
+    try {
+      await els.pendingImg.decode();
+      width = els.pendingImg.naturalWidth;
+      height = els.pendingImg.naturalHeight;
+    } catch {}
+    return { blob: file, width, height };
+  }
+  return downscale(file);
+}
+
+function setPendingImage(file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  if (file.type === "image/gif" && file.size > MAX_IMAGE_BYTES) {
+    alert("That GIF is too big (20 MB max).");
+    return;
+  }
+  clearPendingImage();
+  pendingFile = file;
+  els.pendingImg.src = URL.createObjectURL(file);
+  els.pending.classList.remove("hidden");
+  els.messageInput.focus();
+}
+
+function clearPendingImage() {
+  if (els.pendingImg.src) URL.revokeObjectURL(els.pendingImg.src);
+  els.pendingImg.removeAttribute("src");
+  els.pending.classList.add("hidden");
+  pendingFile = null;
+}
+
+async function sendImage(text) {
+  if (sending) return false;
+  sending = true;
+  els.messageForm.classList.add("sending");
+  try {
+    let prepared;
+    try {
+      prepared = await prepareImage(pendingFile);
+    } catch {
+      alert("This browser can't read that picture. Try a JPEG or PNG.");
+      return false;
+    }
+    const { blob, width, height } = prepared;
+    const url = new URL("/api/images", location.origin);
+    url.searchParams.set("username", username);
+    if (text) url.searchParams.set("text", text);
+    if (width && height) {
+      url.searchParams.set("width", width);
+      url.searchParams.set("height", height);
+    }
+    const res = await fetch(url, { method: "POST", body: blob });
+    if (!res.ok) {
+      let error = `Upload failed (${res.status}).`;
+      if (res.status === 413) error = "That picture is too big (20 MB max).";
+      else {
+        try {
+          error = (await res.json()).error || error;
+        } catch {}
+      }
+      alert(error);
+      return false;
+    }
+    clearPendingImage();
+    return true;
+  } catch {
+    alert("Couldn't send the picture. Check your connection and try again.");
+    return false;
+  } finally {
+    sending = false;
+    els.messageForm.classList.remove("sending");
+  }
+}
+
+els.attach.addEventListener("click", () => els.fileInput.click());
+els.fileInput.addEventListener("change", () => {
+  setPendingImage(els.fileInput.files[0]);
+  els.fileInput.value = ""; // so picking the same file again still fires
+});
+els.pendingClear.addEventListener("click", clearPendingImage);
+
+// Pasting a screenshot / copied image attaches it.
+els.messageInput.addEventListener("paste", (e) => {
+  const file = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+  if (file) {
+    e.preventDefault();
+    setPendingImage(file);
+  }
 });
 
 // ---- Viewport height (mobile keyboard) ----
@@ -419,7 +626,7 @@ function alertMessage(msg) {
   if ("Notification" in window && Notification.permission === "granted") {
     try {
       const n = new Notification(msg.username, {
-        body: msg.text.slice(0, 120),
+        body: msg.text ? msg.text.slice(0, 120) : "📷 sent a picture",
         icon: "icon.svg",
         tag: "lcb-chat", // collapse rapid messages into one banner
       });

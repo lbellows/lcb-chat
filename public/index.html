@@ -44,7 +44,14 @@
         <button id="load-more" class="hidden">Load older messages</button>
       </div>
       <div id="typing" class="typing"></div>
+      <div id="pending" class="hidden">
+        <img id="pending-img" alt="Image to send" />
+        <span>Add a caption or press Send</span>
+        <button id="pending-clear" type="button" title="Remove image">✕</button>
+      </div>
       <form id="message-form">
+        <button id="attach" type="button" title="Send a picture">📷</button>
+        <input id="file-input" type="file" accept="image/*" hidden />
         <textarea
           id="message-input"
           placeholder="Type a message…"
@@ -54,6 +61,15 @@
         ></textarea>
         <button type="submit">Send</button>
       </form>
+    </div>
+
+    <!-- Full-size image viewer -->
+    <div id="lightbox" class="hidden">
+      <img id="lightbox-img" alt="" />
+      <div class="lightbox-bar">
+        <a id="lightbox-download" class="lightbox-btn" download>Download</a>
+        <button id="lightbox-close" class="lightbox-btn" type="button">Close</button>
+      </div>
     </div>
 
     <script src="app.js"></script>

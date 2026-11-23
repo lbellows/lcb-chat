@@ -187,6 +187,101 @@ header .status {
   word-wrap: break-word;
 }
 
+.msg .image {
+  display: block;
+  margin: 0.25rem 0;
+}
+
+.msg .image img {
+  display: block;
+  max-width: 100%;
+  max-height: 280px; /* fallback when the size wasn't recorded */
+  height: auto;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25); /* placeholder while loading */
+  cursor: zoom-in;
+}
+
+/* ---- Pending image (above the input) ---- */
+#pending {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  background: var(--panel);
+  border-top: 1px solid #000;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+#pending img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+#pending-clear,
+#attach {
+  background: transparent;
+  border: 1px solid var(--panel-2);
+  color: var(--muted);
+  padding: 0;
+  width: 2.6rem;
+  height: 2.6rem;
+  flex-shrink: 0;
+}
+
+#pending-clear {
+  margin-left: auto;
+  width: 2rem;
+  height: 2rem;
+}
+
+#message-form.sending {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ---- Full-size image viewer ---- */
+#lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.9);
+}
+
+#lightbox img {
+  max-width: 100%;
+  max-height: calc(100% - 4rem);
+  object-fit: contain;
+}
+
+.lightbox-bar {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.lightbox-btn {
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+  padding: 0.6rem 1rem;
+  border-radius: 8px;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+#lightbox-close {
+  background: var(--panel-2);
+}
+
 #load-more {
   align-self: center;
   background: var(--panel-2);

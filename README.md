@@ -9,6 +9,10 @@ come back. No accounts, no passwords.
 - **Frontend:** plain HTML/CSS/JS, no build step
 - **History:** newest 50 messages load on join; scroll up / "Load older" pages
   back through the rest.
+- **Pictures:** 📷 button (or paste) attaches an image, with the message box as
+  its caption. The browser shrinks it before upload (longest side 2048 px, JPEG,
+  under ~2 MB, location metadata stripped); GIFs go up as-is. Click a picture to
+  view it full size and download it. Files live in `uploads/` next to the DB.
 
 ## Run locally (Node)
 
@@ -46,9 +50,9 @@ chat:
 
 Open `http://<server-ip>:3000`.
 
-The SQLite database lives on the host at `./data/chat.db` (bind mount),
-so your message history survives image updates and container replacement. The
-DB is never baked into the image. Change the host path to wherever you keep
+The SQLite database lives on the host at `./data/chat.db` (bind mount), with
+shared pictures in `./data/uploads/`, so your history survives image updates and
+container replacement. Neither is ever baked into the image. Change the host path to wherever you keep
 service data (for example `/srv/chat`).
 
 ### Updating
@@ -66,10 +70,13 @@ The container is replaced; the bind-mounted DB (and your history) stays.
 
 ### Backups
 
-The whole chat is one SQLite file on the host — just copy it:
+The whole chat is the `data` folder on the host: the SQLite file plus
+`uploads/` for pictures. Back up both, using SQLite's own backup so the copy is
+consistent while the server runs:
 
 ```bash
-cp data/chat.db ./chat-backup.db
+sqlite3 data/chat.db ".backup chat-backup.db"
+cp -r data/uploads ./uploads-backup
 ```
 
 ## Configuration
@@ -77,7 +84,7 @@ cp data/chat.db ./chat-backup.db
 | Env var   | Default          | Description                          |
 | --------- | ---------------- | ------------------------------------ |
 | `PORT`    | `3000`           | HTTP/WebSocket port                  |
-| `DB_PATH` | `./data/chat.db` | SQLite file location (`/data/chat.db` in Docker) |
+| `DB_PATH` | `./data/chat.db` | SQLite file location (`/data/chat.db` in Docker); pictures go in `uploads/` beside it |
 
 ## Notes
 
